@@ -28,8 +28,11 @@ interface AnnotationState {
   setShapeMode: (mode: DrawMode) => void;
   setSelectedClass: (id: number | null) => void;
   createClass: (name: string, color: string) => Promise<AnnotationClass>;
+  updateClass: (id: number, name: string) => Promise<void>;
+  deleteClass: (id: number) => Promise<void>;
   addShape: (imageId: number, points: Point[], shapeType: ShapeType) => Promise<void>;
   removeShape: (shapeId: number, imageId: number) => Promise<void>;
+  updateShapeClass: (shapeId: number, imageId: number, classId: number | null) => Promise<void>;
 }
 
 const PALETTE = ["#5B8DEF", "#39C48F", "#F5A623", "#EF5B5B", "#B15BEF", "#22B8CF", "#F06292"];
@@ -124,6 +127,35 @@ export const useAnnotationStore = create<AnnotationState>((set, get) => ({
     return data;
   },
 
+  updateClass: async (id, name) => {
+    const { data } = await api.patch<AnnotationClass>(`/annotations/classes/${id}/`, { name });
+    set({
+      classes: get().classes.map((cls) => (cls.id === id ? data : cls)),
+      images: get().images.map((image) => ({
+        ...image,
+        polygons: image.polygons.map((polygon) =>
+          polygon.annotation_class === id ? { ...polygon, annotation_class_detail: data } : polygon
+        ),
+      })),
+    });
+  },
+
+  deleteClass: async (id) => {
+    await api.delete(`/annotations/classes/${id}/`);
+    set({
+      classes: get().classes.filter((cls) => cls.id !== id),
+      selectedClassId: get().selectedClassId === id ? null : get().selectedClassId,
+      images: get().images.map((image) => ({
+        ...image,
+        polygons: image.polygons.map((polygon) =>
+          polygon.annotation_class === id
+            ? { ...polygon, annotation_class: null, annotation_class_detail: null }
+            : polygon
+        ),
+      })),
+    });
+  },
+
   addShape: async (imageId, points, shapeType) => {
     const { selectedClassId, classes, images } = get();
     const selectedClass = classes.find((cls) => cls.id === selectedClassId);
@@ -149,6 +181,24 @@ export const useAnnotationStore = create<AnnotationState>((set, get) => ({
       images: get().images.map((image) =>
         image.id === imageId
           ? { ...image, polygons: image.polygons.filter((polygon) => polygon.id !== shapeId) }
+          : image
+      ),
+    });
+  },
+
+  updateShapeClass: async (shapeId, imageId, classId) => {
+    const cls = classId ? get().classes.find((c) => c.id === classId) ?? null : null;
+    const { data } = await api.patch<Polygon>(`/annotations/polygons/${shapeId}/`, {
+      annotation_class: classId,
+      color: cls?.color ?? undefined,
+    });
+    set({
+      images: get().images.map((image) =>
+        image.id === imageId
+          ? {
+              ...image,
+              polygons: image.polygons.map((polygon) => (polygon.id === shapeId ? data : polygon)),
+            }
           : image
       ),
     });

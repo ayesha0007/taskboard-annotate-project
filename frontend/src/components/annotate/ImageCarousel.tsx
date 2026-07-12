@@ -105,12 +105,75 @@ function downloadJson(images: AnnotationImage[]) {
   URL.revokeObjectURL(url);
 }
 
+function baseFileName(image: AnnotationImage): string {
+  const raw = image.original_filename || `image-${image.id}`;
+  const dot = raw.lastIndexOf(".");
+  return dot > 0 ? raw.slice(0, dot) : raw;
+}
+
+function loadImage(src: string, useCors: boolean): Promise<HTMLImageElement> {
+  return new Promise((resolve, reject) => {
+    const img = new window.Image();
+    if (useCors) img.crossOrigin = "anonymous";
+    img.onload = () => resolve(img);
+    img.onerror = () => reject(new Error("image load failed"));
+    img.src = src;
+  });
+}
+
+async function downloadCroppedImage(image: AnnotationImage) {
+  const bbox = getBoundingBox(image.polygons.map((polygon) => polygon.points));
+  if (!bbox) return;
+
+  let sourceImg: HTMLImageElement;
+  try {
+    sourceImg = await loadImage(image.image, true);
+  } catch {
+    window.open(image.image, "_blank", "noopener,noreferrer");
+    window.alert(
+      "Could not crop the image automatically (likely a CORS restriction on the media server), so the full original image was opened in a new tab instead."
+    );
+    return;
+  }
+
+  const sx = bbox.x * sourceImg.naturalWidth;
+  const sy = bbox.y * sourceImg.naturalHeight;
+  const sw = bbox.width * sourceImg.naturalWidth;
+  const sh = bbox.height * sourceImg.naturalHeight;
+
+  const canvas = document.createElement("canvas");
+  canvas.width = Math.max(1, Math.round(sw));
+  canvas.height = Math.max(1, Math.round(sh));
+  const ctx = canvas.getContext("2d");
+  if (!ctx) return;
+  ctx.drawImage(sourceImg, sx, sy, sw, sh, 0, 0, canvas.width, canvas.height);
+
+  canvas.toBlob((blob) => {
+    if (!blob) {
+      window.open(image.image, "_blank", "noopener,noreferrer");
+      window.alert(
+        "Could not export the cropped image (likely a CORS restriction on the media server), so the full original image was opened in a new tab instead."
+      );
+      return;
+    }
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = `${baseFileName(image)}-annotated.png`;
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    URL.revokeObjectURL(url);
+  }, "image/png");
+}
+
 export function ImageCarousel() {
   const { images, selectedImageId, selectImage, uploadImages, deleteImage, uploadingFiles } =
     useAnnotationStore();
   const fileInputRef = useRef<HTMLInputElement>(null);
   const [filter, setFilter] = useState<FilterTab>("all");
   const [naturalSizes, setNaturalSizes] = useState<Record<number, number>>({});
+  const [downloadingId, setDownloadingId] = useState<number | null>(null);
   const isUploading = uploadingFiles.length > 0;
 
   const annotatedImages = images.filter((image) => image.polygons.length > 0);
@@ -127,6 +190,17 @@ export function ImageCarousel() {
     event.stopPropagation();
     if (!window.confirm("Delete this image and all its shapes?")) return;
     await deleteImage(id);
+  }
+
+  async function handleDownloadClick(event: React.MouseEvent, image: AnnotationImage) {
+    event.stopPropagation();
+    if (downloadingId === image.id) return;
+    setDownloadingId(image.id);
+    try {
+      await downloadCroppedImage(image);
+    } finally {
+      setDownloadingId(null);
+    }
   }
 
   function handleThumbLoad(imageId: number, event: React.SyntheticEvent<HTMLImageElement>) {
@@ -220,6 +294,7 @@ export function ImageCarousel() {
           const bbox = showCrop ? getBoundingBox(image.polygons.map((polygon) => polygon.points)) : null;
           const aspect = naturalSizes[image.id];
           const cropStyle = bbox && aspect ? getCropStyle(bbox, aspect) : null;
+          const isDownloading = downloadingId === image.id;
 
           return (
             <button
@@ -262,17 +337,22 @@ export function ImageCarousel() {
               </span>
 
               {filter === "annotated" ? (
-                <a
-                  href={image.image}
-                  download={image.original_filename || `image-${image.id}`}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  onClick={(event) => event.stopPropagation()}
-                  aria-label="Download image"
-                  className="absolute bottom-1 right-1 w-5 h-5 flex items-center justify-center rounded-full bg-black/50 text-white opacity-0 group-hover:opacity-100 transition-opacity hover:bg-accent"
+                <span
+                  onClick={(event) => handleDownloadClick(event, image)}
+                  role="button"
+                  aria-label="Download cropped annotation"
+                  title="Download just the annotated region as a new image"
+                  className={clsx(
+                    "absolute bottom-1 right-1 w-5 h-5 flex items-center justify-center rounded-full bg-black/50 text-white transition-opacity hover:bg-accent",
+                    isDownloading ? "opacity-100" : "opacity-0 group-hover:opacity-100"
+                  )}
                 >
-                  <Download size={11} />
-                </a>
+                  {isDownloading ? (
+                    <Loader2 size={11} className="animate-spin" />
+                  ) : (
+                    <Download size={11} />
+                  )}
+                </span>
               ) : null}
 
               <span

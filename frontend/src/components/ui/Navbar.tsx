@@ -1,33 +1,27 @@
 "use client";
-
 import { LayoutGrid, LogOut, PenTool } from "lucide-react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import clsx from "clsx";
-
 import { tokenStorage } from "@/lib/auth";
 import { ThemeToggle } from "./ThemeToggle";
-
 const LINKS = [
   { href: "/tasks", label: "Tasks", icon: LayoutGrid },
   { href: "/annotate", label: "Annotate", icon: PenTool },
 ];
-
 export function Navbar() {
   const pathname = usePathname();
   const router = useRouter();
-
   function handleLogout() {
     tokenStorage.clear();
     router.replace("/login");
   }
-
   return (
     <nav className="sticky top-0 z-40 flex items-center justify-between border-b border-border bg-surface/80 backdrop-blur px-6 py-3.5">
       <div className="flex items-center gap-8">
         <span className="font-display font-bold text-ink tracking-tight flex items-center gap-1.5">
           <span className="w-2 h-2 rounded-full bg-accent" />
-          TaskBoard
+          Flowdeck
         </span>
         <div className="flex items-center gap-1">
           {LINKS.map((link) => {

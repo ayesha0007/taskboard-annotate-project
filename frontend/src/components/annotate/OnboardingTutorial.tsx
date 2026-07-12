@@ -1,6 +1,13 @@
 "use client";
 
-import { Check, ImagePlus, MousePointerClick, Sparkles, SquareDashedMousePointer } from "lucide-react";
+import {
+  Check,
+  HelpCircle,
+  ImagePlus,
+  MousePointerClick,
+  Sparkles,
+  SquareDashedMousePointer,
+} from "lucide-react";
 import { useEffect, useState } from "react";
 import clsx from "clsx";
 
@@ -54,6 +61,11 @@ export function OnboardingTutorial() {
     setIsOpen(false);
   }
 
+  function reopen() {
+    setStep(0);
+    setIsOpen(true);
+  }
+
   function next() {
     if (step === STEPS.length - 1) {
       close();
@@ -62,50 +74,61 @@ export function OnboardingTutorial() {
     setStep((current) => current + 1);
   }
 
-  if (!isOpen) return null;
-
   const current = STEPS[step]!;
   const Icon = current.icon;
 
   return (
-    <div className="fixed inset-0 bg-black/60 flex items-center justify-center z-50 p-4 animate-fade-in">
-      <div className="w-full max-w-sm bg-panel border border-border rounded-card overflow-hidden animate-scale-in">
-        <div className={clsx("bg-gradient-to-br p-8 flex items-center justify-center", current.gradient)}>
-          <div className="w-20 h-20 rounded-full bg-white/20 backdrop-blur flex items-center justify-center animate-bounce">
-            <Icon size={36} className="text-white" />
+    <>
+      <button
+        onClick={reopen}
+        title="How annotation works"
+        aria-label="Show annotation tutorial"
+        className="fixed bottom-5 right-5 z-40 w-11 h-11 rounded-full bg-accent text-white flex items-center justify-center shadow-glow hover:scale-105 transition-transform animate-scale-in"
+      >
+        <HelpCircle size={20} />
+      </button>
+
+      {isOpen && (
+        <div className="fixed inset-0 bg-black/60 flex items-center justify-center z-50 p-4 animate-fade-in">
+          <div className="w-full max-w-sm bg-panel border border-border rounded-card overflow-hidden animate-scale-in">
+            <div className={clsx("bg-gradient-to-br p-8 flex items-center justify-center", current.gradient)}>
+              <div className="w-20 h-20 rounded-full bg-white/20 backdrop-blur flex items-center justify-center animate-bounce">
+                <Icon size={36} className="text-white" />
+              </div>
+            </div>
+
+            <div className="p-6 flex flex-col gap-3">
+              <h2 className="font-display font-bold text-lg text-ink">{current.title}</h2>
+              <p className="text-sm text-muted leading-relaxed">{current.body}</p>
+
+              <div className="flex items-center justify-between mt-2">
+                <div className="flex items-center gap-1.5">
+                  {STEPS.map((_, index) => (
+                    <span
+                      key={index}
+                      className={clsx(
+                        "h-1.5 rounded-full transition-all",
+                        index === step ? "w-5 bg-accent" : "w-1.5 bg-border"
+                      )}
+                    />
+                  ))}
+                </div>
+                <div className="flex items-center gap-3">
+                  <button onClick={close} className="text-xs text-muted hover:text-ink transition-colors">
+                    Skip
+                  </button>
+                  <button
+                    onClick={next}
+                    className="text-xs px-4 py-2 rounded-full bg-accent text-white font-medium hover:opacity-90 transition-opacity"
+                  >
+                    {step === STEPS.length - 1 ? "Let's go!" : "Next"}
+                  </button>
+                </div>
+              </div>
+            </div>
           </div>
         </div>
-
-        <div className="p-6 flex flex-col gap-3">
-          <h2 className="font-display font-bold text-lg text-ink">{current.title}</h2>
-          <p className="text-sm text-muted leading-relaxed">{current.body}</p>
-
-          <div className="flex items-center justify-between mt-2">
-            <div className="flex items-center gap-1.5">
-              {STEPS.map((_, index) => (
-                <span
-                  key={index}
-                  className={clsx(
-                    "h-1.5 rounded-full transition-all",
-                    index === step ? "w-5 bg-accent" : "w-1.5 bg-border"
-                  )}
-                />
-              ))}
-            </div>
-            <div className="flex items-center gap-3">
-              <button onClick={close} className="text-xs text-muted hover:text-ink transition-colors">
-                Skip
-              </button>
-              <button
-                onClick={next}
-                className="text-xs px-4 py-2 rounded-full bg-accent text-white font-medium hover:opacity-90 transition-opacity"
-              >
-                {step === STEPS.length - 1 ? "Let's go!" : "Next"}
-              </button>
-            </div>
-          </div>
-        </div>
-      </div>
-    </div>
+      )}
+    </>
   );
 }
