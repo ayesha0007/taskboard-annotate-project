@@ -2,7 +2,7 @@ import { InputHTMLAttributes, TextareaHTMLAttributes } from "react";
 import clsx from "clsx";
 
 const baseClasses =
-  "w-full bg-surface border border-border rounded-card px-3 py-2 text-sm text-white placeholder:text-muted focus:border-accent outline-none transition-colors";
+  "w-full bg-surface border border-border rounded-card px-3 py-2 text-sm text-ink placeholder:text-muted focus:border-accent outline-none transition-colors";
 
 export function Input(props: InputHTMLAttributes<HTMLInputElement>) {
   const { className, ...rest } = props;

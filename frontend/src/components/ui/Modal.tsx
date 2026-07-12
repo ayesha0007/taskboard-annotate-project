@@ -31,13 +31,13 @@ export function Modal({ isOpen, onClose, title, children }: ModalProps) {
         onClick={(event) => event.stopPropagation()}
       >
         <div className="flex items-center justify-between mb-4">
-          <h2 id="modal-title" className="font-display text-lg text-white">
+          <h2 id="modal-title" className="font-display text-lg text-ink">
             {title}
           </h2>
           <button
             onClick={onClose}
             aria-label="Close dialog"
-            className="text-muted hover:text-white transition-colors"
+            className="text-muted hover:text-ink transition-colors"
           >
             ✕
           </button>

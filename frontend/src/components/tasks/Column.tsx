@@ -7,10 +7,10 @@ import clsx from "clsx";
 import type { Task, TaskStatus } from "@/types/task";
 import { TaskCard } from "./TaskCard";
 
-const COLUMN_ACCENT: Record<TaskStatus, string> = {
-  todo: "border-t-todo",
-  in_progress: "border-t-progress",
-  done: "border-t-done",
+const COLUMN_DOT: Record<TaskStatus, string> = {
+  todo: "bg-todo",
+  in_progress: "bg-progress",
+  done: "bg-done",
 };
 
 interface ColumnProps {
@@ -27,14 +27,16 @@ export function Column({ status, title, tasks, onTaskClick }: ColumnProps) {
     <div
       ref={setNodeRef}
       className={clsx(
-        "flex-1 min-w-[260px] bg-panel border border-border border-t-2 rounded-card p-3 flex flex-col gap-2",
-        COLUMN_ACCENT[status],
+        "flex-1 min-w-[260px] bg-surface border border-border rounded-card p-3 flex flex-col gap-2 transition-shadow",
         isOver && "ring-2 ring-accent/40"
       )}
     >
-      <div className="flex items-center justify-between mb-1">
-        <h3 className="text-sm font-semibold text-white">{title}</h3>
-        <span className="text-xs text-muted bg-surface px-2 py-0.5 rounded-full">
+      <div className="flex items-center justify-between mb-1 px-1">
+        <h3 className="flex items-center gap-2 text-sm font-semibold text-ink">
+          <span className={clsx("w-2 h-2 rounded-full", COLUMN_DOT[status])} />
+          {title}
+        </h3>
+        <span className="text-xs text-muted bg-panel border border-border px-2 py-0.5 rounded-full">
           {tasks.length}
         </span>
       </div>
@@ -42,7 +44,9 @@ export function Column({ status, title, tasks, onTaskClick }: ColumnProps) {
       <SortableContext items={tasks.map((task) => task.id)} strategy={verticalListSortingStrategy}>
         <div className="flex flex-col gap-2 min-h-[80px]">
           {tasks.length === 0 && (
-            <p className="text-xs text-muted text-center py-6">No tasks here yet.</p>
+            <p className="text-xs text-muted text-center py-6 border border-dashed border-border rounded-card">
+              No tasks here yet.
+            </p>
           )}
           {tasks.map((task) => (
             <TaskCard key={task.id} task={task} onClick={() => onTaskClick(task)} />

@@ -1,24 +1,51 @@
 import { create } from "zustand";
 
 import { api } from "@/lib/api";
-import type { AnnotationImage, Point, Polygon } from "@/types/annotation";
+import type {
+  AnnotationClass,
+  AnnotationImage,
+  DrawMode,
+  Point,
+  Polygon,
+  ShapeType,
+} from "@/types/annotation";
 
 interface AnnotationState {
   images: AnnotationImage[];
+  classes: AnnotationClass[];
   selectedImageId: number | null;
+  selectedClassId: number | null;
+  shapeMode: DrawMode;
   isLoading: boolean;
+  uploadingFiles: string[];
   error: string | null;
+
   fetchImages: () => Promise<void>;
-  uploadImage: (file: File) => Promise<void>;
+  fetchClasses: () => Promise<void>;
+  uploadImages: (files: FileList | File[]) => Promise<void>;
+  deleteImage: (id: number) => Promise<void>;
   selectImage: (id: number) => void;
-  addPolygon: (imageId: number, points: Point[], color: string) => Promise<void>;
-  removePolygon: (polygonId: number, imageId: number) => Promise<void>;
+  setShapeMode: (mode: DrawMode) => void;
+  setSelectedClass: (id: number | null) => void;
+  createClass: (name: string, color: string) => Promise<AnnotationClass>;
+  addShape: (imageId: number, points: Point[], shapeType: ShapeType) => Promise<void>;
+  removeShape: (shapeId: number, imageId: number) => Promise<void>;
+}
+
+const PALETTE = ["#5B8DEF", "#39C48F", "#F5A623", "#EF5B5B", "#B15BEF", "#22B8CF", "#F06292"];
+
+function colorForIndex(index: number): string {
+  return PALETTE[index % PALETTE.length]!;
 }
 
 export const useAnnotationStore = create<AnnotationState>((set, get) => ({
   images: [],
+  classes: [],
   selectedImageId: null,
+  selectedClassId: null,
+  shapeMode: "box",
   isLoading: false,
+  uploadingFiles: [],
   error: null,
 
   fetchImages: async () => {
@@ -38,23 +65,76 @@ export const useAnnotationStore = create<AnnotationState>((set, get) => ({
     }
   },
 
-  uploadImage: async (file) => {
-    const formData = new FormData();
-    formData.append("image", file);
-    const { data } = await api.post<AnnotationImage>("/annotations/images/", formData, {
-      headers: { "Content-Type": "multipart/form-data" },
+  fetchClasses: async () => {
+    try {
+      const { data } = await api.get<{ results?: AnnotationClass[] } | AnnotationClass[]>(
+        "/annotations/classes/"
+      );
+      const classes = Array.isArray(data) ? data : data.results ?? [];
+      set({ classes, selectedClassId: get().selectedClassId ?? classes[0]?.id ?? null });
+    } catch {
+      set({ error: "Could not load classes." });
+    }
+  },
+
+  uploadImages: async (files) => {
+    const fileArray = Array.from(files);
+    if (fileArray.length === 0) return;
+
+    set({ uploadingFiles: fileArray.map((file) => file.name), error: null });
+    const uploaded: AnnotationImage[] = [];
+    const failed: string[] = [];
+
+    for (const file of fileArray) {
+      const formData = new FormData();
+      formData.append("image", file);
+      try {
+        const { data } = await api.post<AnnotationImage>("/annotations/images/", formData);
+        uploaded.push(data);
+      } catch {
+        failed.push(file.name);
+      } finally {
+        set({ uploadingFiles: get().uploadingFiles.filter((name) => name !== file.name) });
+      }
+    }
+
+    set({
+      images: [...uploaded, ...get().images],
+      selectedImageId: uploaded[0]?.id ?? get().selectedImageId,
+      error: failed.length > 0 ? `Failed to upload: ${failed.join(", ")}` : null,
     });
-    set({ images: [data, ...get().images], selectedImageId: data.id });
+  },
+
+  deleteImage: async (id) => {
+    await api.delete(`/annotations/images/${id}/`);
+    const remaining = get().images.filter((image) => image.id !== id);
+    set({
+      images: remaining,
+      selectedImageId: get().selectedImageId === id ? remaining[0]?.id ?? null : get().selectedImageId,
+    });
   },
 
   selectImage: (id) => set({ selectedImageId: id }),
+  setShapeMode: (mode) => set({ shapeMode: mode }),
+  setSelectedClass: (id) => set({ selectedClassId: id }),
 
-  addPolygon: async (imageId, points, color) => {
+  createClass: async (name, color) => {
+    const { data } = await api.post<AnnotationClass>("/annotations/classes/", { name, color });
+    set({ classes: [...get().classes, data], selectedClassId: data.id });
+    return data;
+  },
+
+  addShape: async (imageId, points, shapeType) => {
+    const { selectedClassId, classes, images } = get();
+    const selectedClass = classes.find((cls) => cls.id === selectedClassId);
+    const color = selectedClass?.color ?? colorForIndex(images.length);
+
     const { data } = await api.post<Polygon>("/annotations/polygons/", {
       image: imageId,
       points,
       color,
-      label: "",
+      shape_type: shapeType,
+      annotation_class: selectedClassId,
     });
     set({
       images: get().images.map((image) =>
@@ -63,12 +143,12 @@ export const useAnnotationStore = create<AnnotationState>((set, get) => ({
     });
   },
 
-  removePolygon: async (polygonId, imageId) => {
-    await api.delete(`/annotations/polygons/${polygonId}/`);
+  removeShape: async (shapeId, imageId) => {
+    await api.delete(`/annotations/polygons/${shapeId}/`);
     set({
       images: get().images.map((image) =>
         image.id === imageId
-          ? { ...image, polygons: image.polygons.filter((polygon) => polygon.id !== polygonId) }
+          ? { ...image, polygons: image.polygons.filter((polygon) => polygon.id !== shapeId) }
           : image
       ),
     });

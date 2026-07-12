@@ -3,23 +3,20 @@ from rest_framework.exceptions import PermissionDenied
 from rest_framework.parsers import FormParser, MultiPartParser
 from rest_framework.permissions import IsAuthenticated
 
-from .models import AnnotationImage, Polygon
-from .serializers import AnnotationImageSerializer, PolygonSerializer
+from .models import AnnotationClass, AnnotationImage, Polygon
+from .serializers import AnnotationClassSerializer, AnnotationImageSerializer, PolygonSerializer
 
 
 class AnnotationImageViewSet(viewsets.ModelViewSet):
-    """
-    GET  /api/v1/annotations/images/         -> list current user's images
-    POST /api/v1/annotations/images/         -> upload a new image (multipart)
-    DELETE /api/v1/annotations/images/{id}/  -> remove an image + its polygons
-    """
-
     serializer_class = AnnotationImageSerializer
     permission_classes = [IsAuthenticated]
     parser_classes = [MultiPartParser, FormParser]
 
     def get_queryset(self):
-        return AnnotationImage.objects.filter(owner=self.request.user).prefetch_related("polygons")
+        return (
+            AnnotationImage.objects.filter(owner=self.request.user)
+            .prefetch_related("polygons", "polygons__annotation_class")
+        )
 
     def perform_create(self, serializer):
         image = self.request.FILES.get("image")
@@ -29,19 +26,25 @@ class AnnotationImageViewSet(viewsets.ModelViewSet):
         )
 
 
+class AnnotationClassViewSet(viewsets.ModelViewSet):
+    serializer_class = AnnotationClassSerializer
+    permission_classes = [IsAuthenticated]
+
+    def get_queryset(self):
+        return AnnotationClass.objects.filter(owner=self.request.user)
+
+    def perform_create(self, serializer):
+        serializer.save(owner=self.request.user)
+
+
 class PolygonViewSet(viewsets.ModelViewSet):
-    """
-    CRUD for polygons drawn on an image. Scoped so a user can only ever
-    touch polygons that belong to their own images.
-
-    GET  /api/v1/annotations/polygons/?image=<image_id>
-    """
-
     serializer_class = PolygonSerializer
     permission_classes = [IsAuthenticated]
 
     def get_queryset(self):
-        queryset = Polygon.objects.filter(image__owner=self.request.user)
+        queryset = Polygon.objects.filter(image__owner=self.request.user).select_related(
+            "annotation_class"
+        )
         image_id = self.request.query_params.get("image")
         if image_id:
             queryset = queryset.filter(image_id=image_id)

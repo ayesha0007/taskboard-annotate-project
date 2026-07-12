@@ -1,20 +1,51 @@
 from django.conf import settings
 from rest_framework import serializers
 
-from .models import AnnotationImage, Polygon
+from .models import AnnotationClass, AnnotationImage, Polygon
 
 ALLOWED_IMAGE_TYPES = {"image/jpeg", "image/png", "image/webp"}
 
 
+class AnnotationClassSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = AnnotationClass
+        fields = ["id", "name", "color", "created_at"]
+        read_only_fields = ["id", "created_at"]
+
+    def validate_name(self, value):
+        value = value.strip()
+        if not value:
+            raise serializers.ValidationError("Class name cannot be empty.")
+        if len(value) > 100:
+            raise serializers.ValidationError("Class name must be 100 characters or fewer.")
+        return value
+
+    def validate_color(self, value):
+        if not value.startswith("#") or len(value) not in (4, 7):
+            raise serializers.ValidationError("Color must be a hex code like #22C55E.")
+        return value
+
+
 class PolygonSerializer(serializers.ModelSerializer):
+    annotation_class_detail = AnnotationClassSerializer(source="annotation_class", read_only=True)
+
     class Meta:
         model = Polygon
-        fields = ["id", "image", "label", "points", "color", "created_at"]
+        fields = [
+            "id",
+            "image",
+            "annotation_class",
+            "annotation_class_detail",
+            "shape_type",
+            "points",
+            "color",
+            "created_at",
+        ]
         read_only_fields = ["id", "created_at"]
 
     def validate_points(self, value):
         if not isinstance(value, list) or len(value) < 3:
-            raise serializers.ValidationError("A polygon needs at least 3 points.")
+            raise serializers.ValidationError("A shape needs at least 3 points.")
         for point in value:
             if (
                 not isinstance(point, (list, tuple))
@@ -30,6 +61,14 @@ class PolygonSerializer(serializers.ModelSerializer):
     def validate_color(self, value):
         if not value.startswith("#") or len(value) not in (4, 7):
             raise serializers.ValidationError("Color must be a hex code like #22C55E.")
+        return value
+
+    def validate_annotation_class(self, value):
+        if value is None:
+            return value
+        request = self.context.get("request")
+        if request and value.owner_id != request.user.id:
+            raise serializers.ValidationError("You do not own this class.")
         return value
 
 

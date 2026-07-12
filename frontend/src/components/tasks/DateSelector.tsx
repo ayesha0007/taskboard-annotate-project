@@ -23,7 +23,7 @@ export function DateSelector() {
         type="date"
         value={selectedDate}
         onChange={(event) => setSelectedDate(event.target.value)}
-        className="bg-surface border border-border rounded-card px-3 py-1.5 text-sm text-white focus:border-accent outline-none"
+        className="bg-surface border border-border rounded-card px-3 py-1.5 text-sm text-ink focus:border-accent outline-none"
       />
       <span className="text-sm text-muted hidden sm:inline">
         {format(parseISO(selectedDate), "EEEE, MMM d")}

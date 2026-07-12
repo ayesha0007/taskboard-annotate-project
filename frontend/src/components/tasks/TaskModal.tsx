@@ -130,7 +130,7 @@ export function TaskModal({ isOpen, onClose, task }: TaskModalProps) {
             <select
               value={form.status}
               onChange={(event) => setForm({ ...form, status: event.target.value as TaskStatus })}
-              className="w-full bg-surface border border-border rounded-card px-3 py-2 text-sm text-white outline-none focus:border-accent"
+              className="w-full bg-surface border border-border rounded-card px-3 py-2 text-sm text-ink outline-none focus:border-accent"
             >
               <option value="todo">To Do</option>
               <option value="in_progress">In Progress</option>
@@ -144,7 +144,7 @@ export function TaskModal({ isOpen, onClose, task }: TaskModalProps) {
               onChange={(event) =>
                 setForm({ ...form, priority: event.target.value as TaskPriority })
               }
-              className="w-full bg-surface border border-border rounded-card px-3 py-2 text-sm text-white outline-none focus:border-accent"
+              className="w-full bg-surface border border-border rounded-card px-3 py-2 text-sm text-ink outline-none focus:border-accent"
             >
               <option value="low">Low</option>
               <option value="medium">Medium</option>

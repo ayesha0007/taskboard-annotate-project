@@ -39,7 +39,7 @@ export default function LoginPage() {
         className="w-full max-w-sm bg-panel border border-border rounded-card p-8 flex flex-col gap-4"
       >
         <div className="mb-2">
-          <h1 className="font-display font-bold text-2xl text-white">Welcome back</h1>
+          <h1 className="font-display font-bold text-2xl text-ink">Welcome back</h1>
           <p className="text-sm text-muted mt-1">Log in to manage your tasks and annotations.</p>
         </div>
 
