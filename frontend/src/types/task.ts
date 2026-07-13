@@ -8,7 +8,10 @@ export interface Task {
   status: TaskStatus;
   priority: TaskPriority;
   due_date: string; // ISO date, e.g. "2026-07-07"
+  due_time: string | null; // "HH:MM" or null
   tags: string[];
+  content: string; // rich text HTML from the per-task document editor
+  sketch_data: string; // base64 PNG data URL from the freehand sketch layer
   position: number;
   created_at: string;
   updated_at: string;

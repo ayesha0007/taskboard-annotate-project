@@ -5,7 +5,7 @@ import { FormEvent, useEffect, useState } from "react";
 import { Button } from "@/components/ui/Button";
 import { Input, Textarea } from "@/components/ui/Input";
 import { Modal } from "@/components/ui/Modal";
-import { useDateStore } from "@/store/dateStore";
+import { todayISO, useDateStore } from "@/store/dateStore";
 import { useTaskStore } from "@/store/taskStore";
 import type { Task, TaskPriority, TaskStatus } from "@/types/task";
 
@@ -16,18 +16,22 @@ interface TaskModalProps {
   task: Task | null;
 }
 
-const emptyForm = {
-  title: "",
-  description: "",
-  status: "todo" as TaskStatus,
-  priority: "medium" as TaskPriority,
-  tags: "",
-};
+function emptyFormFor(selectedDate: string | null) {
+  return {
+    title: "",
+    description: "",
+    status: "todo" as TaskStatus,
+    priority: "medium" as TaskPriority,
+    tags: "",
+    due_date: selectedDate ?? todayISO(),
+    due_time: "",
+  };
+}
 
 export function TaskModal({ isOpen, onClose, task }: TaskModalProps) {
-  const { selectedDate } = useDateStore();
+  const { selectedDate, setSelectedDate } = useDateStore();
   const { createTask, updateTask, deleteTask } = useTaskStore();
-  const [form, setForm] = useState(emptyForm);
+  const [form, setForm] = useState(emptyFormFor(selectedDate));
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -39,18 +43,24 @@ export function TaskModal({ isOpen, onClose, task }: TaskModalProps) {
         status: task.status,
         priority: task.priority,
         tags: task.tags.join(", "),
+        due_date: task.due_date,
+        due_time: task.due_time ?? "",
       });
     } else {
-      setForm(emptyForm);
+      setForm(emptyFormFor(selectedDate));
     }
     setError(null);
-  }, [task, isOpen]);
+  }, [task, isOpen, selectedDate]);
 
   async function handleSubmit(event: FormEvent) {
     event.preventDefault();
     const title = form.title.trim();
     if (!title) {
       setError("Title is required.");
+      return;
+    }
+    if (!form.due_date) {
+      setError("Deadline date is required.");
       return;
     }
 
@@ -69,7 +79,8 @@ export function TaskModal({ isOpen, onClose, task }: TaskModalProps) {
           status: form.status,
           priority: form.priority,
           tags,
-          due_date: task.due_date,
+          due_date: form.due_date,
+          due_time: form.due_time || null,
         });
       } else {
         await createTask({
@@ -78,8 +89,18 @@ export function TaskModal({ isOpen, onClose, task }: TaskModalProps) {
           status: form.status,
           priority: form.priority,
           tags,
-          due_date: selectedDate,
+          due_date: form.due_date,
+          due_time: form.due_time || null,
+          content: "",
+          sketch_data: "",
         });
+      }
+      // The board can be filtered to a single day - if a filter is active
+      // and the deadline lands on a different day, jump the view there so
+      // the task doesn't seem to disappear. No jump needed when viewing
+      // "All tasks" (selectedDate === null), since it'll already show up.
+      if (selectedDate && form.due_date !== selectedDate) {
+        setSelectedDate(form.due_date);
       }
       onClose();
     } catch {
@@ -124,6 +145,30 @@ export function TaskModal({ isOpen, onClose, task }: TaskModalProps) {
           />
         </div>
 
+        <div>
+          <label className="text-xs text-muted block mb-1">Deadline</label>
+          <div className="grid grid-cols-2 gap-3">
+            <input
+              type="date"
+              value={form.due_date}
+              onChange={(event) => setForm({ ...form, due_date: event.target.value })}
+              className="w-full bg-surface border border-border rounded-card px-3 py-2 text-sm text-ink outline-none focus:border-accent"
+            />
+            <input
+              type="time"
+              value={form.due_time}
+              onChange={(event) => setForm({ ...form, due_time: event.target.value })}
+              className="w-full bg-surface border border-border rounded-card px-3 py-2 text-sm text-ink outline-none focus:border-accent"
+            />
+          </div>
+          {selectedDate && form.due_date && form.due_date !== selectedDate && (
+            <p className="text-[11px] text-progress mt-1">
+              This is a different day than the one you&apos;re viewing - the board will jump to{" "}
+              {form.due_date} after saving.
+            </p>
+          )}
+        </div>
+
         <div className="grid grid-cols-2 gap-3">
           <div>
             <label className="text-xs text-muted block mb-1">Status</label>
@@ -166,12 +211,7 @@ export function TaskModal({ isOpen, onClose, task }: TaskModalProps) {
 
         <div className="flex items-center justify-between mt-2">
           {task ? (
-            <Button
-              type="button"
-              variant="danger"
-              onClick={handleDelete}
-              disabled={isSubmitting}
-            >
+            <Button type="button" variant="danger" onClick={handleDelete} disabled={isSubmitting}>
               Delete
             </Button>
           ) : (

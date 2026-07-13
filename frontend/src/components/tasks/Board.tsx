@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { useRouter } from "next/navigation";
 import {
   DndContext,
   DragEndEvent,
@@ -21,9 +22,9 @@ function isTaskStatus(value: string): value is TaskStatus {
 }
 
 export function Board() {
+  const router = useRouter();
   const { selectedDate } = useDateStore();
   const { tasks, isLoading, error, fetchTasksForDate, moveTask } = useTaskStore();
-  const [activeTask, setActiveTask] = useState<Task | null>(null);
   const [isModalOpen, setIsModalOpen] = useState(false);
 
   const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 6 } }));
@@ -33,13 +34,11 @@ export function Board() {
   }, [selectedDate, fetchTasksForDate]);
 
   function openCreateModal() {
-    setActiveTask(null);
     setIsModalOpen(true);
   }
 
-  function openEditModal(task: Task) {
-    setActiveTask(task);
-    setIsModalOpen(true);
+  function openTask(task: Task) {
+    router.push(`/tasks/${task.id}`);
   }
 
   function handleDragEnd(event: DragEndEvent) {
@@ -86,13 +85,13 @@ export function Board() {
               tasks={tasks
                 .filter((task) => task.status === status)
                 .sort((a, b) => a.position - b.position)}
-              onTaskClick={openEditModal}
+              onTaskClick={openTask}
             />
           ))}
         </div>
       </DndContext>
 
-      <TaskModal isOpen={isModalOpen} onClose={() => setIsModalOpen(false)} task={activeTask} />
+      <TaskModal isOpen={isModalOpen} onClose={() => setIsModalOpen(false)} task={null} />
     </div>
   );
 }

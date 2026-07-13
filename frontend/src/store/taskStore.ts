@@ -7,12 +7,20 @@ interface TaskState {
   tasks: Task[];
   isLoading: boolean;
   error: string | null;
-  fetchTasksForDate: (date: string) => Promise<void>;
+  fetchTasksForDate: (date: string | null) => Promise<void>;
+  fetchTask: (id: number) => Promise<Task>;
   createTask: (draft: TaskDraft) => Promise<void>;
   updateTask: (id: number, patch: Partial<TaskDraft>) => Promise<void>;
   moveTask: (id: number, status: TaskStatus, position: number) => Promise<void>;
   deleteTask: (id: number) => Promise<void>;
 }
+
+// Guards against out-of-order responses: if two fetchTasksForDate calls are
+// in flight (e.g. React StrictMode double-invoking effects in dev, or a
+// quick date change), only the response from the most recently *issued*
+// call is applied - an older call resolving late can no longer stomp over
+// newer data.
+let fetchSequence = 0;
 
 export const useTaskStore = create<TaskState>((set, get) => ({
   tasks: [],
@@ -20,16 +28,29 @@ export const useTaskStore = create<TaskState>((set, get) => ({
   error: null,
 
   fetchTasksForDate: async (date) => {
+    const requestId = ++fetchSequence;
     set({ isLoading: true, error: null });
     try {
       const { data } = await api.get<{ results?: Task[] } | Task[]>("/tasks/", {
-        params: { date },
+        params: date ? { date } : {},
       });
+      if (requestId !== fetchSequence) return; // superseded by a newer request
       const tasks = Array.isArray(data) ? data : data.results ?? [];
       set({ tasks, isLoading: false });
     } catch {
-      set({ error: "Could not load tasks for this date.", isLoading: false });
+      if (requestId !== fetchSequence) return;
+      set({ error: "Could not load tasks.", isLoading: false });
     }
+  },
+
+  fetchTask: async (id) => {
+    const { data } = await api.get<Task>(`/tasks/${id}/`);
+    set({
+      tasks: get().tasks.some((task) => task.id === id)
+        ? get().tasks.map((task) => (task.id === id ? data : task))
+        : [...get().tasks, data],
+    });
+    return data;
   },
 
   createTask: async (draft) => {
@@ -43,7 +64,6 @@ export const useTaskStore = create<TaskState>((set, get) => ({
   },
 
   moveTask: async (id, status, position) => {
-    // optimistic update so drag-and-drop feels instant
     const previous = get().tasks;
     set({
       tasks: previous.map((task) => (task.id === id ? { ...task, status, position } : task)),
