@@ -1,7 +1,7 @@
 export type Point = [number, number]; // normalized 0-1 coordinates
 export type ShapeType = "polygon" | "box";
 /** UI drawing tool - "pen" is freehand tracing, saved to the backend as a polygon */
-export type DrawMode = "box" | "polygon" | "pen";
+export type DrawMode = "box" | "polygon" | "pen" | "pan";
 
 export interface AnnotationClass {
   id: number;

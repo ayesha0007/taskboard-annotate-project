@@ -30,9 +30,14 @@ interface AnnotationState {
   createClass: (name: string, color: string) => Promise<AnnotationClass>;
   updateClass: (id: number, name: string) => Promise<void>;
   deleteClass: (id: number) => Promise<void>;
-  addShape: (imageId: number, points: Point[], shapeType: ShapeType) => Promise<void>;
+  addShape: (imageId: number, points: Point[], shapeType: ShapeType) => Promise<Polygon>;
   removeShape: (shapeId: number, imageId: number) => Promise<void>;
   updateShapeClass: (shapeId: number, imageId: number, classId: number | null) => Promise<void>;
+  /** Recreates a shape with the given points/color/class/type - used to undo a delete or redo an add. */
+  restoreShape: (
+    imageId: number,
+    shape: Pick<Polygon, "points" | "color" | "shape_type" | "annotation_class">
+  ) => Promise<Polygon>;
 }
 
 const PALETTE = ["#5B8DEF", "#39C48F", "#F5A623", "#EF5B5B", "#B15BEF", "#22B8CF", "#F06292"];
@@ -173,6 +178,7 @@ export const useAnnotationStore = create<AnnotationState>((set, get) => ({
         image.id === imageId ? { ...image, polygons: [...image.polygons, data] } : image
       ),
     });
+    return data;
   },
 
   removeShape: async (shapeId, imageId) => {
@@ -202,5 +208,21 @@ export const useAnnotationStore = create<AnnotationState>((set, get) => ({
           : image
       ),
     });
+  },
+
+  restoreShape: async (imageId, shape) => {
+    const { data } = await api.post<Polygon>("/annotations/polygons/", {
+      image: imageId,
+      points: shape.points,
+      color: shape.color,
+      shape_type: shape.shape_type,
+      annotation_class: shape.annotation_class,
+    });
+    set({
+      images: get().images.map((image) =>
+        image.id === imageId ? { ...image, polygons: [...image.polygons, data] } : image
+      ),
+    });
+    return data;
   },
 }));

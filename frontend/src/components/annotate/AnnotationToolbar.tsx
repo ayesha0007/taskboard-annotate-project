@@ -1,6 +1,6 @@
 "use client";
 
-import { Check, Hexagon, Pencil, Plus, Square, Trash2, X } from "lucide-react";
+import { Check, Hand, Hexagon, Pencil, Plus, Square, Trash2, X } from "lucide-react";
 import { FormEvent, useState } from "react";
 import clsx from "clsx";
 
@@ -11,6 +11,7 @@ const MODES: { value: DrawMode; label: string; icon: typeof Square }[] = [
   { value: "box", label: "Box (drag)", icon: Square },
   { value: "polygon", label: "Polygon (click points)", icon: Hexagon },
   { value: "pen", label: "Pen (freehand trace)", icon: Pencil },
+  { value: "pan", label: "Pan (drag to move around when zoomed in)", icon: Hand },
 ];
 
 const CLASS_COLOR_POOL = ["#5B8DEF", "#39C48F", "#F5A623", "#EF5B5B", "#B15BEF", "#22B8CF"];
@@ -81,7 +82,7 @@ export function AnnotationToolbar() {
             )}
           >
             <Icon size={13} />
-            {value === "box" ? "Box" : value === "polygon" ? "Polygon" : "Pen"}
+            {value === "box" ? "Box" : value === "polygon" ? "Polygon" : value === "pen" ? "Pen" : "Pan"}
           </button>
         ))}
       </div>

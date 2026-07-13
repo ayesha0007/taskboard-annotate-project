@@ -1,17 +1,20 @@
 "use client";
 
-import { Check, Lightbulb, X } from "lucide-react";
+import { Check, Lightbulb, Redo2, Trash2, Undo2, X, ZoomIn, ZoomOut } from "lucide-react";
 import { MouseEvent, SyntheticEvent, useEffect, useMemo, useRef, useState } from "react";
 import clsx from "clsx";
 
 import { useAnnotationStore } from "@/store/annotationStore";
-import type { Point, ShapeType } from "@/types/annotation";
+import type { Point, Polygon, ShapeType } from "@/types/annotation";
 
 const DRAFT_COLOR = "#5B8DEF";
 const PENDING_COLOR = "#F5A623";
 const CLOSE_DISTANCE_PX = 12;
 const PEN_MIN_SPACING_PX = 6;
 const PEN_TIP_AUTO_HIDE_MS = 7000;
+const ZOOM_MIN = 1;
+const ZOOM_MAX = 3;
+const ZOOM_STEP = 0.25;
 
 interface PendingShape {
   points: Point[];
@@ -25,9 +28,12 @@ interface ContentBox {
   height: number;
 }
 
+type HistoryAction = { type: "add"; shape: Polygon } | { type: "delete"; shape: Polygon };
+
 export function AnnotationCanvas() {
-  const { images, selectedImageId, shapeMode, selectedClassId, classes, addShape } =
+  const { images, selectedImageId, shapeMode, selectedClassId, classes, addShape, removeShape, restoreShape } =
     useAnnotationStore();
+  const viewportRef = useRef<HTMLDivElement>(null);
   const containerRef = useRef<HTMLDivElement>(null);
 
   const [draftPoints, setDraftPoints] = useState<Point[]>([]);
@@ -38,6 +44,15 @@ export function AnnotationCanvas() {
   const [pending, setPending] = useState<PendingShape | null>(null);
   const [isSaving, setIsSaving] = useState(false);
   const [showPenTip, setShowPenTip] = useState(false);
+
+  const [zoom, setZoom] = useState(1);
+  const [isPanning, setIsPanning] = useState(false);
+  const isPanDraggingRef = useRef(false);
+  const lastPanPointRef = useRef<{ x: number; y: number } | null>(null);
+
+  const [selectedShapeId, setSelectedShapeId] = useState<number | null>(null);
+  const [undoStack, setUndoStack] = useState<HistoryAction[]>([]);
+  const [redoStack, setRedoStack] = useState<HistoryAction[]>([]);
 
   const [containerSize, setContainerSize] = useState({ width: 0, height: 0 });
   const [naturalSize, setNaturalSize] = useState<{ width: number; height: number } | null>(null);
@@ -52,8 +67,15 @@ export function AnnotationCanvas() {
     setPenPath([]);
     setIsPenDrawing(false);
     setPending(null);
-    setNaturalSize(null);
   }, [selectedImageId, shapeMode]);
+
+  useEffect(() => {
+    setNaturalSize(null);
+    setZoom(1);
+    setSelectedShapeId(null);
+    setUndoStack([]);
+    setRedoStack([]);
+  }, [selectedImageId]);
 
   useEffect(() => {
     if (shapeMode !== "pen") {
@@ -75,13 +97,16 @@ export function AnnotationCanvas() {
     measure();
     window.addEventListener("resize", measure);
     return () => window.removeEventListener("resize", measure);
-  }, [selectedImageId]);
+  }, [selectedImageId, zoom]);
 
   function handleImageLoad(event: SyntheticEvent<HTMLImageElement>) {
     const img = event.currentTarget;
     setNaturalSize({ width: img.naturalWidth, height: img.naturalHeight });
   }
 
+  // The image is placed inside the container via object-contain, so it is
+  // letterboxed on one axis unless the aspect ratios match exactly. This box
+  // describes where the real image pixels sit, as a fraction of the container.
   const contentBox: ContentBox = useMemo(() => {
     if (!naturalSize || containerSize.width === 0 || containerSize.height === 0) {
       return { offsetX: 0, offsetY: 0, width: 1, height: 1 };
@@ -109,6 +134,11 @@ export function AnnotationCanvas() {
     const imgX = contentBox.width > 0 ? (rawX - contentBox.offsetX) / contentBox.width : rawX;
     const imgY = contentBox.height > 0 ? (rawY - contentBox.offsetY) / contentBox.height : rawY;
     return [clamp01(imgX), clamp01(imgY)];
+  }
+
+  function pushHistory(action: HistoryAction) {
+    setUndoStack((stack) => [...stack, action]);
+    setRedoStack([]);
   }
 
   function handlePolygonClick(event: MouseEvent<HTMLDivElement>) {
@@ -198,6 +228,27 @@ export function AnnotationCanvas() {
     setPenPath([]);
   }
 
+  function handlePanMouseDown(event: MouseEvent<HTMLDivElement>) {
+    isPanDraggingRef.current = true;
+    setIsPanning(true);
+    lastPanPointRef.current = { x: event.clientX, y: event.clientY };
+  }
+
+  function handlePanMouseMove(event: MouseEvent<HTMLDivElement>) {
+    if (!isPanDraggingRef.current || !lastPanPointRef.current || !viewportRef.current) return;
+    const dx = event.clientX - lastPanPointRef.current.x;
+    const dy = event.clientY - lastPanPointRef.current.y;
+    viewportRef.current.scrollLeft -= dx;
+    viewportRef.current.scrollTop -= dy;
+    lastPanPointRef.current = { x: event.clientX, y: event.clientY };
+  }
+
+  function handlePanMouseUp() {
+    isPanDraggingRef.current = false;
+    setIsPanning(false);
+    lastPanPointRef.current = null;
+  }
+
   function handleCancelDraft() {
     setDraftPoints([]);
     setBoxStart(null);
@@ -210,7 +261,8 @@ export function AnnotationCanvas() {
     if (!selectedImage || !pending) return;
     setIsSaving(true);
     try {
-      await addShape(selectedImage.id, pending.points, pending.shapeType);
+      const created = await addShape(selectedImage.id, pending.points, pending.shapeType);
+      pushHistory({ type: "add", shape: created });
       setPending(null);
     } finally {
       setIsSaving(false);
@@ -221,16 +273,60 @@ export function AnnotationCanvas() {
     setPending(null);
   }
 
+  function handleSelectShape(event: MouseEvent<SVGPolygonElement>, shapeId: number) {
+    event.stopPropagation();
+    if (pending) return;
+    setSelectedShapeId((current) => (current === shapeId ? null : shapeId));
+  }
+
+  async function handleDeleteSelected() {
+    if (!selectedImage || selectedShapeId === null) return;
+    const shape = selectedImage.polygons.find((polygon) => polygon.id === selectedShapeId);
+    if (!shape) return;
+    await removeShape(shape.id, selectedImage.id);
+    pushHistory({ type: "delete", shape });
+    setSelectedShapeId(null);
+  }
+
+  async function handleUndo() {
+    if (!selectedImage || undoStack.length === 0) return;
+    const last = undoStack[undoStack.length - 1]!;
+    setUndoStack((stack) => stack.slice(0, -1));
+    if (last.type === "add") {
+      await removeShape(last.shape.id, selectedImage.id);
+      setRedoStack((stack) => [...stack, last]);
+    } else {
+      const restored = await restoreShape(selectedImage.id, last.shape);
+      setRedoStack((stack) => [...stack, { type: "delete", shape: restored }]);
+    }
+    setSelectedShapeId(null);
+  }
+
+  async function handleRedo() {
+    if (!selectedImage || redoStack.length === 0) return;
+    const last = redoStack[redoStack.length - 1]!;
+    setRedoStack((stack) => stack.slice(0, -1));
+    if (last.type === "add") {
+      const restored = await restoreShape(selectedImage.id, last.shape);
+      setUndoStack((stack) => [...stack, { type: "add", shape: restored }]);
+    } else {
+      await removeShape(last.shape.id, selectedImage.id);
+      setUndoStack((stack) => [...stack, last]);
+    }
+    setSelectedShapeId(null);
+  }
+
   useEffect(() => {
     function handleKeyDown(event: KeyboardEvent) {
       if (event.key !== "Escape") return;
       if (pending) setPending(null);
+      else if (selectedShapeId !== null) setSelectedShapeId(null);
       else handleCancelDraft();
     }
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [pending]);
+  }, [pending, selectedShapeId]);
 
   if (!selectedImage) {
     return (
@@ -277,113 +373,209 @@ export function AnnotationCanvas() {
         </div>
       )}
 
+      <div className="flex items-center justify-between gap-3 text-xs">
+        <div className="flex items-center gap-1">
+          <button
+            onClick={handleUndo}
+            disabled={undoStack.length === 0}
+            title="Undo"
+            className="flex items-center justify-center w-7 h-7 rounded-full text-muted hover:text-ink hover:bg-panel disabled:opacity-30 disabled:hover:bg-transparent transition-colors"
+          >
+            <Undo2 size={14} />
+          </button>
+          <button
+            onClick={handleRedo}
+            disabled={redoStack.length === 0}
+            title="Redo"
+            className="flex items-center justify-center w-7 h-7 rounded-full text-muted hover:text-ink hover:bg-panel disabled:opacity-30 disabled:hover:bg-transparent transition-colors"
+          >
+            <Redo2 size={14} />
+          </button>
+        </div>
+
+        <div className="flex items-center gap-1">
+          <button
+            onClick={() => setZoom((z) => Math.max(ZOOM_MIN, +(z - ZOOM_STEP).toFixed(2)))}
+            disabled={zoom <= ZOOM_MIN}
+            title="Zoom out"
+            className="flex items-center justify-center w-7 h-7 rounded-full text-muted hover:text-ink hover:bg-panel disabled:opacity-30 disabled:hover:bg-transparent transition-colors"
+          >
+            <ZoomOut size={14} />
+          </button>
+          <span className="text-muted w-10 text-center select-none">{Math.round(zoom * 100)}%</span>
+          <button
+            onClick={() => setZoom((z) => Math.min(ZOOM_MAX, +(z + ZOOM_STEP).toFixed(2)))}
+            disabled={zoom >= ZOOM_MAX}
+            title="Zoom in"
+            className="flex items-center justify-center w-7 h-7 rounded-full text-muted hover:text-ink hover:bg-panel disabled:opacity-30 disabled:hover:bg-transparent transition-colors"
+          >
+            <ZoomIn size={14} />
+          </button>
+          {zoom !== 1 && (
+            <button
+              onClick={() => setZoom(1)}
+              className="text-accent hover:underline ml-1"
+            >
+              Reset
+            </button>
+          )}
+        </div>
+      </div>
+
       <div
-        ref={containerRef}
-        onClick={shapeMode === "polygon" ? handlePolygonClick : undefined}
-        onMouseDown={
-          shapeMode === "box" ? handleBoxMouseDown : shapeMode === "pen" ? handlePenMouseDown : undefined
-        }
-        onMouseMove={
-          shapeMode === "box" ? handleBoxMouseMove : shapeMode === "pen" ? handlePenMouseMove : undefined
-        }
-        onMouseUp={
-          shapeMode === "box" ? handleBoxMouseUp : shapeMode === "pen" ? handlePenMouseUp : undefined
-        }
-        className={clsx(
-          "relative w-full aspect-video bg-black rounded-card overflow-hidden select-none",
-          isBusy ? "cursor-default" : "cursor-crosshair"
-        )}
+        ref={viewportRef}
+        className="relative w-full overflow-auto rounded-card border border-border bg-black"
+        style={{ maxHeight: 560 }}
       >
-        <img
-          src={selectedImage.image}
-          alt={selectedImage.original_filename || "Annotated image"}
-          className="w-full h-full object-contain pointer-events-none"
-          draggable={false}
-          onLoad={handleImageLoad}
-        />
-
-        <svg
-          className="absolute pointer-events-none"
-          style={overlayStyle}
-          viewBox="0 0 100 100"
-          preserveAspectRatio="none"
+        <div
+          ref={containerRef}
+          onClick={shapeMode === "polygon" ? handlePolygonClick : undefined}
+          onMouseDown={
+            shapeMode === "box"
+              ? handleBoxMouseDown
+              : shapeMode === "pen"
+              ? handlePenMouseDown
+              : shapeMode === "pan"
+              ? handlePanMouseDown
+              : undefined
+          }
+          onMouseMove={
+            shapeMode === "box"
+              ? handleBoxMouseMove
+              : shapeMode === "pen"
+              ? handlePenMouseMove
+              : shapeMode === "pan"
+              ? handlePanMouseMove
+              : undefined
+          }
+          onMouseUp={
+            shapeMode === "box"
+              ? handleBoxMouseUp
+              : shapeMode === "pen"
+              ? handlePenMouseUp
+              : shapeMode === "pan"
+              ? handlePanMouseUp
+              : undefined
+          }
+          onMouseLeave={shapeMode === "pan" ? handlePanMouseUp : undefined}
+          className={clsx("relative aspect-video select-none", isBusy ? "cursor-default" : undefined)}
+          style={{
+            width: `${zoom * 100}%`,
+            minWidth: "100%",
+            cursor: isBusy
+              ? undefined
+              : shapeMode === "pan"
+              ? isPanning
+                ? "grabbing"
+                : "grab"
+              : "crosshair",
+          }}
         >
-          {selectedImage.polygons.map((shape) => (
-            <g key={shape.id}>
-              <polygon
-                points={pointsToSvg(shape.points)}
-                fill={`${shape.color}33`}
-                stroke={shape.color}
-                strokeWidth={0.4}
-                vectorEffect="non-scaling-stroke"
-              />
-              {shape.annotation_class_detail && (
-                <text
-                  x={shape.points[0]![0] * 100}
-                  y={Math.max(shape.points[0]![1] * 100 - 1.5, 3)}
-                  fontSize={3}
-                  fill={shape.color}
-                  fontFamily="sans-serif"
-                >
-                  {shape.annotation_class_detail.name}
-                </text>
-              )}
-            </g>
-          ))}
+          <img
+            src={selectedImage.image}
+            alt={selectedImage.original_filename || "Annotated image"}
+            className="w-full h-full object-contain pointer-events-none"
+            draggable={false}
+            onLoad={handleImageLoad}
+          />
 
-          {shapeMode === "polygon" && draftPoints.length > 0 && (
-            <>
-              <polyline
-                points={pointsToSvg(draftPoints)}
-                fill="none"
+          <svg
+            className="absolute"
+            style={{ ...overlayStyle, pointerEvents: "none" }}
+            viewBox="0 0 100 100"
+            preserveAspectRatio="none"
+          >
+            {selectedImage.polygons.map((shape) => (
+              <g key={shape.id}>
+                {selectedShapeId === shape.id && (
+                  <polygon
+                    points={pointsToSvg(shape.points)}
+                    fill="none"
+                    stroke="#FFFFFF"
+                    strokeWidth={1.2}
+                    strokeOpacity={0.55}
+                    vectorEffect="non-scaling-stroke"
+                  />
+                )}
+                <polygon
+                  points={pointsToSvg(shape.points)}
+                  fill={`${shape.color}33`}
+                  stroke={shape.color}
+                  strokeWidth={selectedShapeId === shape.id ? 0.8 : 0.4}
+                  vectorEffect="non-scaling-stroke"
+                  style={{ pointerEvents: shapeMode === "pan" || pending ? "none" : "auto" }}
+                  className="cursor-pointer"
+                  onClick={(event) => handleSelectShape(event, shape.id)}
+                />
+                {shape.annotation_class_detail && (
+                  <text
+                    x={shape.points[0]![0] * 100}
+                    y={Math.max(shape.points[0]![1] * 100 - 1.5, 3)}
+                    fontSize={3}
+                    fill={shape.color}
+                    fontFamily="sans-serif"
+                    style={{ pointerEvents: "none" }}
+                  >
+                    {shape.annotation_class_detail.name}
+                  </text>
+                )}
+              </g>
+            ))}
+
+            {shapeMode === "polygon" && draftPoints.length > 0 && (
+              <>
+                <polyline
+                  points={pointsToSvg(draftPoints)}
+                  fill="none"
+                  stroke={DRAFT_COLOR}
+                  strokeWidth={0.4}
+                  vectorEffect="non-scaling-stroke"
+                />
+                {draftPoints.map((point, index) => (
+                  <circle key={index} cx={point[0] * 100} cy={point[1] * 100} r={0.8} fill={DRAFT_COLOR} />
+                ))}
+              </>
+            )}
+
+            {shapeMode === "box" && draftBoxRect && (
+              <rect
+                x={draftBoxRect.x}
+                y={draftBoxRect.y}
+                width={draftBoxRect.width}
+                height={draftBoxRect.height}
+                fill={`${DRAFT_COLOR}22`}
                 stroke={DRAFT_COLOR}
                 strokeWidth={0.4}
                 vectorEffect="non-scaling-stroke"
+                strokeDasharray="2 1"
               />
-              {draftPoints.map((point, index) => (
-                <circle key={index} cx={point[0] * 100} cy={point[1] * 100} r={0.8} fill={DRAFT_COLOR} />
-              ))}
-            </>
-          )}
+            )}
 
-          {shapeMode === "box" && draftBoxRect && (
-            <rect
-              x={draftBoxRect.x}
-              y={draftBoxRect.y}
-              width={draftBoxRect.width}
-              height={draftBoxRect.height}
-              fill={`${DRAFT_COLOR}22`}
-              stroke={DRAFT_COLOR}
-              strokeWidth={0.4}
-              vectorEffect="non-scaling-stroke"
-              strokeDasharray="2 1"
-            />
-          )}
+            {shapeMode === "pen" && penPath.length > 0 && (
+              <polyline
+                points={pointsToSvg(penPath)}
+                fill="none"
+                stroke={DRAFT_COLOR}
+                strokeWidth={0.5}
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                vectorEffect="non-scaling-stroke"
+              />
+            )}
 
-          {shapeMode === "pen" && penPath.length > 0 && (
-            <polyline
-              points={pointsToSvg(penPath)}
-              fill="none"
-              stroke={DRAFT_COLOR}
-              strokeWidth={0.5}
-              strokeLinecap="round"
-              strokeLinejoin="round"
-              vectorEffect="non-scaling-stroke"
-            />
-          )}
-
-          {pending && (
-            <polygon
-              points={pointsToSvg(pending.points)}
-              fill={`${PENDING_COLOR}33`}
-              stroke={PENDING_COLOR}
-              strokeWidth={0.5}
-              strokeDasharray="1.5 1"
-              vectorEffect="non-scaling-stroke"
-              className="animate-pulse"
-            />
-          )}
-        </svg>
+            {pending && (
+              <polygon
+                points={pointsToSvg(pending.points)}
+                fill={`${PENDING_COLOR}33`}
+                stroke={PENDING_COLOR}
+                strokeWidth={0.5}
+                strokeDasharray="1.5 1"
+                vectorEffect="non-scaling-stroke"
+                className="animate-pulse"
+              />
+            )}
+          </svg>
+        </div>
       </div>
 
       {pending ? (
@@ -417,6 +609,29 @@ export function AnnotationCanvas() {
             </button>
           </div>
         </div>
+      ) : selectedShapeId !== null ? (
+        <div className="flex items-center justify-between gap-3 bg-panel border border-accent/40 rounded-card px-4 py-2.5 animate-scale-in">
+          <span className="text-xs text-ink flex items-center gap-2">
+            <span className="w-2 h-2 rounded-full bg-accent" />
+            Shape selected
+          </span>
+          <div className="flex items-center gap-2">
+            <button
+              onClick={() => setSelectedShapeId(null)}
+              className="flex items-center gap-1 text-xs px-3 py-1.5 rounded-full text-muted hover:text-ink transition-colors"
+            >
+              <X size={13} />
+              Deselect
+            </button>
+            <button
+              onClick={handleDeleteSelected}
+              className="flex items-center gap-1.5 text-xs px-3.5 py-1.5 rounded-full bg-danger text-white font-medium hover:opacity-90 transition-opacity"
+            >
+              <Trash2 size={13} />
+              Delete shape
+            </button>
+          </div>
+        </div>
       ) : (
         <div className="flex items-center justify-between text-xs text-muted">
           <span>
@@ -424,6 +639,8 @@ export function AnnotationCanvas() {
             {shapeMode === "polygon" &&
               `Click to place points, click near the first point to close (${draftPoints.length} placed).`}
             {shapeMode === "pen" && "Hold and drag to trace a shape freehand, then release."}
+            {shapeMode === "pan" && "Drag to move around the image. Zoom in first to have room to pan."}
+            {" · Click any existing shape to select it."}
           </span>
           {(draftPoints.length > 0 || boxStart || penPath.length > 0) && (
             <button onClick={handleCancelDraft} className="text-danger hover:underline">
